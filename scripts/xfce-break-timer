@@ -1,0 +1,4 @@
+#!/bin/sh
+
+app_dir=${XDG_DATA_HOME:-"$HOME/.local/share"}/xfce-break-timer
+exec /usr/bin/python3 "$app_dir/break_timer.py" "$@"

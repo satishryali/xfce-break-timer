@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-import argparse
 import subprocess
 import sys
 from pathlib import Path
@@ -8,7 +7,7 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from gi.repository import Gdk, GLib, Gtk
+from gi.repository import Gdk, Gio, GLib, Gtk
 
 from session_history import SessionHistory
 from timer_core import Timer
@@ -34,24 +33,50 @@ def play_sound(filename):
 class BreakApp(Gtk.Application):
     def __init__(self, test_mode=False):
         app_id = f"{APP_ID}.Test" if test_mode else APP_ID
-        super().__init__(application_id=app_id)
+        super().__init__(application_id=app_id, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+        self.add_main_option(
+            "test", 0, GLib.OptionFlags.NONE, GLib.OptionArg.NONE,
+            "Use a 10-second work timer and a 5-second break without saving sessions", None,
+        )
+        self.add_main_option(
+            "background", 0, GLib.OptionFlags.NONE, GLib.OptionArg.NONE,
+            "Start the timer without showing the dashboard", None,
+        )
+        self.add_main_option(
+            "quit", 0, GLib.OptionFlags.NONE, GLib.OptionArg.NONE,
+            "Stop the running timer (add --test to stop the test instance)", None,
+        )
         self.test_mode = test_mode
         self.dash = None
         self.overlay_windows = []
         self.grabbed_seat = None
         self.panel_status = None
 
+    def do_command_line(self, command_line):
+        options = command_line.get_options_dict()
+        if options.contains("quit"):
+            self.quit()
+        elif options.contains("background"):
+            if self.dash is None:
+                self.start_timer()
+        else:
+            self.activate()
+        return 0
+
+    def start_timer(self):
+        self.timer = Timer(10, 5) if self.test_mode else Timer()
+        self.history = SessionHistory(test_mode=self.test_mode)
+        if not self.test_mode:
+            self.panel_status = Path(GLib.get_user_runtime_dir()) / "xfce-break-timer.status"
+        self.apply_css()
+        self.build_dashboard()
+        self.refresh_history_table()
+        self.update_ui()
+        GLib.timeout_add(250, self.tick)
+
     def do_activate(self):
         if self.dash is None:
-            self.timer = Timer(10, 5) if self.test_mode else Timer()
-            self.history = SessionHistory(test_mode=self.test_mode)
-            if not self.test_mode:
-                self.panel_status = Path(GLib.get_user_runtime_dir()) / "xfce-break-timer.status"
-            self.apply_css()
-            self.build_dashboard()
-            self.refresh_history_table()
-            self.update_ui()
-            GLib.timeout_add(250, self.tick)
+            self.start_timer()
 
         if self.overlay_windows:
             main_overlay = self.overlay_windows[0]
@@ -351,11 +376,6 @@ class BreakApp(Gtk.Application):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="XFCE Break Timer")
-    parser.add_argument(
-        "--test", action="store_true",
-        help="use a 10-second work timer and a 5-second break without saving sessions",
-    )
-    options, gtk_args = parser.parse_known_args()
-    app = BreakApp(test_mode=options.test)
-    sys.exit(app.run([sys.argv[0], *gtk_args]))
+    # Select a separate D-Bus instance for test mode before registration.
+    app = BreakApp(test_mode="--test" in sys.argv[1:])
+    sys.exit(app.run(sys.argv))
