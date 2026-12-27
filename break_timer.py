@@ -10,6 +10,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk
 
+from session_history import SessionHistory
 from timer_core import Timer
 
 
@@ -42,8 +43,10 @@ class BreakApp(Gtk.Application):
     def do_activate(self):
         if self.dash is None:
             self.timer = Timer(10, 5) if self.test_mode else Timer()
+            self.history = SessionHistory(test_mode=self.test_mode)
             self.apply_css()
             self.build_dashboard()
+            self.refresh_history_table()
             self.update_ui()
             GLib.timeout_add(250, self.tick)
 
@@ -66,6 +69,7 @@ class BreakApp(Gtk.Application):
         css = b"""
         .break-overlay { background-color: #3a3f42; background-image: none; }
         .overlay-title { color: #f2f2f2; font-size: 36px; font-weight: bold; }
+        .overlay-sub { color: #cccccc; font-size: 20px; }
         button.resume-btn {
             background-image: none;
             background-color: #4caf50;
@@ -79,6 +83,7 @@ class BreakApp(Gtk.Application):
         button.resume-btn:hover { background-color: #45a049; }
         .dash-timer { font-size: 38px; font-weight: bold; }
         .dash-state { font-size: 15px; font-weight: bold; color: #4caf50; }
+        .dash-stat { font-size: 16px; }
         """
         provider = Gtk.CssProvider()
         provider.load_from_data(css)
@@ -87,7 +92,9 @@ class BreakApp(Gtk.Application):
         )
 
     def build_dashboard(self):
-        title = "Break Timer (Test Mode)" if self.test_mode else "Break Timer"
+        title = "Break Timer & Session Tracker"
+        if self.test_mode:
+            title += " (Test Mode)"
         self.dash = Gtk.ApplicationWindow(application=self, title=title)
         self.dash.set_default_size(380, 440)
         self.dash.set_position(Gtk.WindowPosition.CENTER)
@@ -105,6 +112,10 @@ class BreakApp(Gtk.Application):
         self.dash_timer.get_style_context().add_class("dash-timer")
         main_box.pack_start(self.dash_timer, False, False, 0)
 
+        self.dash_today = Gtk.Label()
+        self.dash_today.get_style_context().add_class("dash-stat")
+        main_box.pack_start(self.dash_today, False, False, 4)
+
         self.pause_btn = Gtk.Button(label="Pause")
         self.pause_btn.connect("clicked", lambda _: self.change_timer(self.timer.toggle_pause))
         self.reset_btn = Gtk.Button(label="Reset Timer")
@@ -121,9 +132,38 @@ class BreakApp(Gtk.Application):
                 row.pack_start(button, True, True, 0)
             main_box.pack_start(row, False, False, 0)
 
+        main_box.pack_start(Gtk.Separator(), False, False, 4)
+        history_title = Gtk.Label(label="Daily Completed Sessions")
+        history_title.set_halign(Gtk.Align.START)
+        main_box.pack_start(history_title, False, False, 0)
+
+        self.store = Gtk.ListStore(str, str, str)
+        tree = Gtk.TreeView(model=self.store)
+        for index, title in enumerate(("Date", "Sessions", "Focus Time")):
+            column = Gtk.TreeViewColumn(title, Gtk.CellRendererText(), text=index)
+            column.set_expand(True)
+            tree.append_column(column)
+
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.add(tree)
+        main_box.pack_start(scroll, True, True, 0)
+
     def on_dash_close(self, window, _event):
         window.hide()
         return True
+
+    def refresh_history_table(self):
+        self.store.clear()
+        for day, count in sorted(self.history.days.items(), reverse=True):
+            focus_seconds = count * self.timer.work_seconds
+            if self.test_mode:
+                focus_time = f"{focus_seconds}s"
+            else:
+                hours, minutes = divmod(focus_seconds // 60, 60)
+                focus_time = f"{hours}h {minutes}m" if hours else f"{minutes}m"
+            label = f"{day} (Today)" if day == self.history.today else day
+            self.store.append([label, str(count), focus_time])
 
     def update_ui(self):
         state = self.timer.state
@@ -136,6 +176,10 @@ class BreakApp(Gtk.Application):
         }[state]
         self.dash_state.set_text(state_text)
         self.dash_timer.set_text(time_text)
+        sessions = self.history.today_count
+        focus_seconds = sessions * self.timer.work_seconds
+        focus_time = f"{focus_seconds} sec" if self.test_mode else f"{focus_seconds // 60} min"
+        self.dash_today.set_text(f"Today: {sessions} session(s) ({focus_time})")
         self.pause_btn.set_label("Resume" if state == "PAUSED" else "Pause")
         self.pause_btn.set_sensitive(self.timer.can_control_work)
         self.reset_btn.set_sensitive(self.timer.can_control_work)
@@ -144,6 +188,7 @@ class BreakApp(Gtk.Application):
         if self.overlay_windows:
             title = "Break Complete!" if state == "WAITING" else f"Break Time — {time_text}"
             self.overlay_status.set_text(title)
+            self.overlay_sub.set_text(f"Completed Sessions Today: {sessions}")
 
     def show_overlay(self):
         display = Gdk.Display.get_default()
@@ -176,11 +221,14 @@ class BreakApp(Gtk.Application):
                 box.set_halign(Gtk.Align.CENTER)
                 self.overlay_status = Gtk.Label()
                 self.overlay_status.get_style_context().add_class("overlay-title")
+                self.overlay_sub = Gtk.Label()
+                self.overlay_sub.get_style_context().add_class("overlay-sub")
                 self.overlay_btn = Gtk.Button(label="Resume Work")
                 self.overlay_btn.get_style_context().add_class("resume-btn")
                 self.overlay_btn.set_no_show_all(True)
                 self.overlay_btn.connect("clicked", lambda _: self.change_timer(self.timer.resume_work))
                 box.pack_start(self.overlay_status, False, False, 0)
+                box.pack_start(self.overlay_sub, False, False, 0)
                 box.pack_start(self.overlay_btn, False, False, 10)
                 window.add(box)
 
@@ -235,6 +283,9 @@ class BreakApp(Gtk.Application):
 
     def finish_break(self):
         self.release_input()
+        if self.timer.completed_work:
+            self.history.record_completed_session()
+            self.refresh_history_table()
         self.overlay_btn.show()
         self.overlay_btn.grab_focus()
         main_overlay = self.overlay_windows[0]
@@ -267,6 +318,9 @@ class BreakApp(Gtk.Application):
             self.update_ui()
 
     def tick(self):
+        if self.history.roll_over_day():
+            self.refresh_history_table()
+            self.update_ui()
         self.change_timer(self.timer.tick)
         return GLib.SOURCE_CONTINUE
 
@@ -275,7 +329,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="XFCE Break Timer")
     parser.add_argument(
         "--test", action="store_true",
-        help="use a 10-second work timer and a 5-second break",
+        help="use a 10-second work timer and a 5-second break without saving sessions",
     )
     options, gtk_args = parser.parse_known_args()
     app = BreakApp(test_mode=options.test)
