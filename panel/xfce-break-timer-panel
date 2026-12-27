@@ -1,0 +1,9 @@
+#!/bin/sh
+
+runtime_dir=${XDG_RUNTIME_DIR:-${XDG_CACHE_HOME:-"$HOME/.cache"}}
+status_file=$runtime_dir/xfce-break-timer.status
+launcher=$(dirname "$0")/xfce-break-timer
+
+IFS= read -r status 2>/dev/null < "$status_file" || status=
+printf '<txt>%s</txt>\n<txtclick>"%s"</txtclick>\n<tool>Open XFCE Break Timer</tool>\n' \
+    "${status:-Break Timer}" "$launcher"
