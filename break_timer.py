@@ -39,11 +39,14 @@ class BreakApp(Gtk.Application):
         self.dash = None
         self.overlay_windows = []
         self.grabbed_seat = None
+        self.panel_status = None
 
     def do_activate(self):
         if self.dash is None:
             self.timer = Timer(10, 5) if self.test_mode else Timer()
             self.history = SessionHistory(test_mode=self.test_mode)
+            if not self.test_mode:
+                self.panel_status = Path(GLib.get_user_runtime_dir()) / "xfce-break-timer.status"
             self.apply_css()
             self.build_dashboard()
             self.refresh_history_table()
@@ -63,6 +66,11 @@ class BreakApp(Gtk.Application):
 
     def do_shutdown(self):
         self.hide_overlay()
+        if self.panel_status is not None:
+            try:
+                self.panel_status.unlink(missing_ok=True)
+            except OSError:
+                pass
         Gtk.Application.do_shutdown(self)
 
     def apply_css(self):
@@ -184,11 +192,28 @@ class BreakApp(Gtk.Application):
         self.pause_btn.set_sensitive(self.timer.can_control_work)
         self.reset_btn.set_sensitive(self.timer.can_control_work)
         self.break_btn.set_sensitive(self.timer.can_control_work)
+        self.publish_panel_status(state, time_text)
 
         if self.overlay_windows:
             title = "Break Complete!" if state == "WAITING" else f"Break Time — {time_text}"
             self.overlay_status.set_text(title)
             self.overlay_sub.set_text(f"Completed Sessions Today: {sessions}")
+
+    def publish_panel_status(self, state, time_text):
+        if self.panel_status is None:
+            return
+        text = {
+            "WORK": f"Work: {time_text}",
+            "PAUSED": f"Paused: {time_text}",
+            "BREAK": f"Break: {time_text}",
+            "WAITING": "Ready to Resume",
+        }[state]
+        temp_path = self.panel_status.with_suffix(".tmp")
+        try:
+            temp_path.write_text(text + "\n", encoding="utf-8")
+            temp_path.replace(self.panel_status)
+        except OSError:
+            pass
 
     def show_overlay(self):
         display = Gdk.Display.get_default()
